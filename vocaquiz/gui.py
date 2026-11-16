@@ -42,14 +42,7 @@ class VocaApp(tk.Tk):
         file_io.prepare_wordbooks()
         self.category = file_io.list_categories()[0]   # 지금 보고 있는 단어장
         self.words = file_io.load_category(self.category)
-        self.quiz_title = ''     # 기록에 남길 퀴즈 이름 (예: 과일)
-
-        # 퀴즈 진행 상태
-        self.items = []          # 출제된 문제 [(영어, 뜻), ...]
-        self.results = []        # 채점 결과
-        self.index = 0           # 지금 몇 번째 문제인지
-        self.mode = quiz.EN_TO_KO
-        self.is_wrong_quiz = False
+        self.session = None      # 지금 푸는 퀴즈 (quiz.QuizSession)
 
         self._build_header()
 
@@ -490,8 +483,7 @@ class VocaApp(tk.Tk):
             words = file_io.load_all_categories()
         else:
             words = file_io.load_category(scope)
-        self.quiz_title = scope
-        self._begin(words, int(self.count_var.get()), is_wrong=False)
+        self._begin(words, int(self.count_var.get()), scope, is_wrong=False)
 
     def start_wrong_quiz(self):
         """오답노트의 단어를 모두 출제한다."""
@@ -499,12 +491,11 @@ class VocaApp(tk.Tk):
         if not wrong:
             messagebox.showinfo('오답노트', '오답노트가 비어 있습니다. 👍')
             return
-        self.quiz_title = '오답노트'
-        self._begin(wrong, len(wrong), is_wrong=True)
+        self._begin(wrong, len(wrong), '오답노트', is_wrong=True)
 
     def retry_quiz(self):
         """방금 푼 것과 같은 종류의 퀴즈를 다시 시작한다."""
-        if self.is_wrong_quiz:
+        if self.session and self.session.is_wrong:
             self.start_wrong_quiz()
         else:
             self.start_quiz()
@@ -512,71 +503,67 @@ class VocaApp(tk.Tk):
     def quit_quiz(self):
         """푸는 중인 퀴즈를 기록 없이 끝내고 시작 화면으로 돌아간다."""
         if messagebox.askyesno('그만두기', '퀴즈를 그만둘까요?\n(점수는 기록되지 않아요)'):
-            self.items = []
+            self.session = None
             self.go_start()
 
-    def _begin(self, words, n, is_wrong):
-        """퀴즈 상태를 초기화하고 문제 화면으로 바꾼다."""
-        self.mode = self.mode_var.get()
+    def _begin(self, words, n, title, is_wrong):
+        """새 QuizSession을 만들고 문제 화면으로 바꾼다."""
         try:
-            self.items = quiz.make_quiz(words, n, self.mode)
+            self.session = quiz.QuizSession(words, n, self.mode_var.get(),
+                                            title, is_wrong)
         except ValueError as e:
             messagebox.showwarning('퀴즈', f'{e}\n단어장에 단어를 먼저 추가하세요.')
             return
-        self.results = []
-        self.index = 0
-        self.is_wrong_quiz = is_wrong
-
-        self.progress.config(maximum=len(self.items), value=0)
+        self.progress.config(maximum=self.session.total, value=0)
         self.feedback_label.config(text='')
         self.show_view(self.play_view)
         self.show_question()
 
+    def _quiz_name(self):
+        """기록과 화면에 쓸 퀴즈 이름. 예) 과일 · 영어→뜻"""
+        return f'{self.session.title} · {MODE_NAMES[self.session.mode]}'
+
     def show_question(self):
         """현재 문제를 화면에 보여준다."""
-        item = self.items[self.index]
-        kind = f'{self.quiz_title} · {MODE_NAMES[self.mode]}'
+        s = self.session
         self.progress_label.config(
-            text=f'{kind}   Q. {self.index + 1} / {len(self.items)}')
-        self.progress.config(value=self.index)
-        self.question_label.config(text=quiz.get_question(item, self.mode))
+            text=f'{self._quiz_name()}   Q. {s.index + 1} / {s.total}')
+        self.progress.config(value=s.index)
+        self.question_label.config(text=s.current_question())
         self.answer_entry.delete(0, 'end')
         self.answer_entry.focus()
-        correct, _ = quiz.get_score(self.results)
+        correct, solved = s.score()
         self.score_label.config(
-            text=f'현재 점수 {correct} / {self.index}   ·   Enter 키로 제출')
+            text=f'현재 점수 {correct} / {solved}   ·   Enter 키로 제출')
 
     def submit_answer(self):
         """답을 채점하고 다음 문제로 넘어간다."""
-        if not self.items or self.index >= len(self.items):
+        if self.session is None or self.session.is_finished():
             return
-        item = self.items[self.index]
-        result = quiz.make_result(item, self.answer_entry.get(), self.mode)
-        self.results.append(result)
+        result = self.session.submit(self.answer_entry.get())
 
-        question = quiz.get_question(item, self.mode)
         if result['correct']:
-            self.feedback_label.config(text=f'⭕  {question}  정답!', fg=BLUE)
-        else:
-            answer = item[1] if self.mode == quiz.EN_TO_KO else item[0]
             self.feedback_label.config(
-                text=f'❌  {question}  오답   정답: {answer}', fg=RED)
-
-        self.index += 1
-        if self.index < len(self.items):
-            self.show_question()
+                text=f"⭕  {result['question']}  정답!", fg=BLUE)
         else:
+            self.feedback_label.config(
+                text=f"❌  {result['question']}  오답   정답: {result['answer']}",
+                fg=RED)
+
+        if self.session.is_finished():
             self.finish_quiz()
+        else:
+            self.show_question()
 
     def finish_quiz(self):
         """점수를 기록하고 오답노트를 갱신한 뒤 결과 화면을 보여준다."""
-        correct, total = quiz.get_score(self.results)
+        s = self.session
+        correct, total = s.score()
         date = time.strftime('%Y-%m-%d %H:%M')
-        kind = f'{self.quiz_title} · {MODE_NAMES[self.mode]}'
-        file_io.append_record(date, kind, correct, total)
+        file_io.append_record(date, self._quiz_name(), correct, total)
 
-        new_wrong = quiz.get_wrong_words(self.results)
-        if self.is_wrong_quiz:
+        new_wrong = s.wrong_words()
+        if s.is_wrong:
             # 오답노트 퀴즈: 맞힌 단어는 빼고 틀린 단어만 남긴다
             file_io.save_words(new_wrong, file_io.WRONG_PATH)
             extra = f'남은 오답 {len(new_wrong)}개'
@@ -588,8 +575,7 @@ class VocaApp(tk.Tk):
             extra = f'오답노트에 {len(new_wrong)}개 저장'
 
         rate = correct / total * 100
-        self.items = []
-        self.result_title.config(text=f'{kind}   퀴즈 결과')
+        self.result_title.config(text=f'{self._quiz_name()}   퀴즈 결과')
         self.result_score.config(text=f'{correct} / {total}',
                                  fg=BLUE if rate >= 70 else ORANGE_DARK)
         self.result_detail.config(text=f'정답률 {rate:.0f}%   ·   {extra}')

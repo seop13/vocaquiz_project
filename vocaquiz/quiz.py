@@ -1,10 +1,13 @@
 """퀴즈 출제·채점·오답 추출 모듈.
 
-사용 순서
+함수 (문제 하나 단위의 기능)
     1. make_quiz()    : 단어장에서 문제를 랜덤으로 뽑는다
     2. check_answer() : 문제 하나의 정답 여부를 확인한다
     3. make_result()  : 문제·정답·내 답·정답 여부를 결과 하나로 묶는다
     4. get_score() / get_wrong_words() : 점수 계산, 오답만 골라내기
+
+클래스 (퀴즈 한 판의 진행 상태)
+    QuizSession : 위 함수들을 이용해 출제 → 답 제출 → 채점을 진행한다
 """
 
 import random
@@ -40,14 +43,19 @@ def check_answer(item, user_answer, mode=EN_TO_KO):
     - 앞뒤 공백과 영어 대소문자는 무시한다.
     - 뜻이 '사과, 사과나무'처럼 여러 개면 그중 하나만 맞아도 정답이다.
     """
-    eng, kor = item
-    answer = kor if mode == EN_TO_KO else eng
+    answer = get_answer(item, mode)
     user_answer = user_answer.strip().lower()
     if not user_answer:
         return False
 
     corrects = [a.strip().lower() for a in answer.split(',')]
     return user_answer in corrects
+
+
+def get_answer(item, mode=EN_TO_KO):
+    """(영어, 뜻) 한 쌍에서 정답을 돌려준다. (문제의 반대쪽)"""
+    eng, kor = item
+    return kor if mode == EN_TO_KO else eng
 
 
 def make_result(item, user_answer, mode=EN_TO_KO):
@@ -73,24 +81,87 @@ def get_wrong_words(results):
     return {r['eng']: r['kor'] for r in wrong}
 
 
+class QuizSession:
+    """퀴즈 한 판의 진행 상태를 담는 클래스.
+
+    사용 예
+        session = QuizSession(words, n=10, mode=EN_TO_KO, title='과일')
+        while not session.is_finished():
+            print(session.current_question())
+            result = session.submit(input('답: '))
+        print(session.score())
+    """
+
+    def __init__(self, words, n=10, mode=EN_TO_KO, title='', is_wrong=False):
+        """문제를 뽑고 진행 상태를 처음으로 맞춘다.
+
+        단어장이 비어 있으면 make_quiz()가 ValueError를 일으킨다.
+        """
+        self.items = make_quiz(words, n, mode)  # 출제된 문제 [(영어, 뜻), ...]
+        self.mode = mode                        # EN_TO_KO 또는 KO_TO_EN
+        self.title = title                      # 기록용 이름 (예: 과일)
+        self.is_wrong = is_wrong                # 오답노트 퀴즈인지
+        self.results = []                       # 채점 결과
+        self.index = 0                          # 지금 몇 번째 문제인지
+
+    @property
+    def total(self):
+        """전체 문제 수."""
+        return len(self.items)
+
+    def is_finished(self):
+        """모든 문제를 풀었으면 True."""
+        return self.index >= self.total
+
+    def current_item(self):
+        """지금 풀 문제의 (영어, 뜻) 한 쌍."""
+        return self.items[self.index]
+
+    def current_question(self):
+        """지금 화면에 보여줄 문제."""
+        return get_question(self.current_item(), self.mode)
+
+    def submit(self, user_answer):
+        """답을 채점해 결과를 저장하고 다음 문제로 넘어간다.
+
+        돌려주는 결과에는 문제와 정답도 함께 담아 화면 표시에 쓴다.
+        """
+        if self.is_finished():
+            raise IndexError('이미 모든 문제를 풀었습니다.')
+        item = self.current_item()
+        result = make_result(item, user_answer, self.mode)
+        result['question'] = get_question(item, self.mode)
+        result['answer'] = get_answer(item, self.mode)
+        self.results.append(result)
+        self.index += 1
+        return result
+
+    def score(self):
+        """(맞은 개수, 지금까지 푼 개수)."""
+        return get_score(self.results)
+
+    def wrong_words(self):
+        """틀린 단어를 {영어: 뜻}으로 돌려준다. (오답노트용)"""
+        return get_wrong_words(self.results)
+
+
 if __name__ == '__main__':
     # 이 파일을 직접 실행했을 때만 동작하는 테스트 코드
     test_words = {'apple': '사과, 사과나무', 'book': '책', 'cat': '고양이'}
 
-    # 1) 자동 테스트: 정해진 답으로 채점이 맞는지 확인
+    # 1) 함수 테스트: 정해진 답으로 채점이 맞는지 확인
     print(check_answer(('apple', '사과, 사과나무'), ' 사과나무 '))   # True
     print(check_answer(('apple', '사과'), 'Apple', KO_TO_EN))       # True
     print(check_answer(('book', '책'), ''))                          # False
 
-    # 2) 직접 풀어보기 (콘솔 버전 미리보기)
-    print('\n=== 영어 → 뜻 퀴즈 ===')
-    results = []
-    for i, item in enumerate(make_quiz(test_words, n=3), start=1):
-        user = input(f'Q{i}. {get_question(item)} : ')
-        result = make_result(item, user)
-        results.append(result)
-        print('  정답!' if result['correct'] else f'  오답 (정답: {item[1]})')
-
-    correct, total = get_score(results)
-    print(f'\n점수: {correct} / {total}')
-    print('오답노트:', get_wrong_words(results))
+    # 2) 클래스 테스트: 화면 없이 퀴즈 한 판을 자동으로 진행
+    session = QuizSession(test_words, n=3, title='테스트')
+    while not session.is_finished():
+        item = session.current_item()
+        answer = item[1].split(',')[0]       # 뜻 중 첫 번째로 답한다
+        if item[0] == 'cat':
+            answer = '강아지'                # cat만 일부러 틀림
+        result = session.submit(answer)
+        print(result['question'], '→', result['correct'])
+    print('점수:', session.score())             # (2, 3)
+    print('오답노트:', session.wrong_words())   # {'cat': '고양이'}
