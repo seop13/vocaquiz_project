@@ -3,3 +3,4 @@ __pycache__/
 data/wrong.txt
 data/records.txt
 .vscode/
+data/wordbooks/
