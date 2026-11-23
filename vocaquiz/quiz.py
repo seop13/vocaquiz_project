@@ -8,6 +8,7 @@
 
 클래스 (퀴즈 한 판의 진행 상태)
     QuizSession : 위 함수들을 이용해 출제 → 답 제출 → 채점을 진행한다
+                  (비공개 속성, 매직 메서드, property 사용)
 """
 
 import random
@@ -84,12 +85,16 @@ def get_wrong_words(results):
 class QuizSession:
     """퀴즈 한 판의 진행 상태를 담는 클래스.
 
+    - 진행 상태(문제·결과·현재 위치)는 비공개 속성(__)으로 숨기고,
+      메서드와 property로만 읽거나 바꿀 수 있게 한다. (캡슐화)
+    - 매직 메서드 __len__, __str__ 으로 len(session), print(session)을 지원한다.
+
     사용 예
         session = QuizSession(words, n=10, mode=EN_TO_KO, title='과일')
         while not session.is_finished():
             print(session.current_question())
             result = session.submit(input('답: '))
-        print(session.score())
+        print(session, session.score())
     """
 
     def __init__(self, words, n=10, mode=EN_TO_KO, title='', is_wrong=False):
@@ -97,25 +102,47 @@ class QuizSession:
 
         단어장이 비어 있으면 make_quiz()가 ValueError를 일으킨다.
         """
-        self.items = make_quiz(words, n, mode)  # 출제된 문제 [(영어, 뜻), ...]
-        self.mode = mode                        # EN_TO_KO 또는 KO_TO_EN
-        self.title = title                      # 기록용 이름 (예: 과일)
-        self.is_wrong = is_wrong                # 오답노트 퀴즈인지
-        self.results = []                       # 채점 결과
-        self.index = 0                          # 지금 몇 번째 문제인지
+        # 퀴즈 설정: 밖에서 읽기만 하는 공개 속성
+        self.mode = mode            # EN_TO_KO 또는 KO_TO_EN
+        self.title = title          # 기록용 이름 (예: 과일)
+        self.is_wrong = is_wrong    # 오답노트 퀴즈인지
+
+        # 진행 상태: 클래스 안에서만 바꿀 수 있는 비공개 속성
+        self.__items = make_quiz(words, n, mode)  # [(영어, 뜻), ...]
+        self.__results = []                       # 채점 결과
+        self.__index = 0                          # 지금까지 푼 문제 수
+
+    # ---------- 매직 메서드 ----------
+
+    def __len__(self):
+        """len(session) → 전체 문제 수."""
+        return len(self.__items)
+
+    def __str__(self):
+        """print(session) → '과일 퀴즈 (3/10)'."""
+        return f'{self.title} 퀴즈 ({self.__index}/{len(self)})'
+
+    # ---------- 읽기 전용 속성 ----------
 
     @property
     def total(self):
         """전체 문제 수."""
-        return len(self.items)
+        return len(self)
+
+    @property
+    def index(self):
+        """지금까지 푼 문제 수. (밖에서 바꿀 수 없다)"""
+        return self.__index
+
+    # ---------- 진행 ----------
 
     def is_finished(self):
         """모든 문제를 풀었으면 True."""
-        return self.index >= self.total
+        return self.__index >= len(self)
 
     def current_item(self):
         """지금 풀 문제의 (영어, 뜻) 한 쌍."""
-        return self.items[self.index]
+        return self.__items[self.__index]
 
     def current_question(self):
         """지금 화면에 보여줄 문제."""
@@ -132,17 +159,17 @@ class QuizSession:
         result = make_result(item, user_answer, self.mode)
         result['question'] = get_question(item, self.mode)
         result['answer'] = get_answer(item, self.mode)
-        self.results.append(result)
-        self.index += 1
+        self.__results.append(result)
+        self.__index += 1
         return result
 
     def score(self):
         """(맞은 개수, 지금까지 푼 개수)."""
-        return get_score(self.results)
+        return get_score(self.__results)
 
     def wrong_words(self):
         """틀린 단어를 {영어: 뜻}으로 돌려준다. (오답노트용)"""
-        return get_wrong_words(self.results)
+        return get_wrong_words(self.__results)
 
 
 if __name__ == '__main__':
@@ -163,5 +190,12 @@ if __name__ == '__main__':
             answer = '강아지'                # cat만 일부러 틀림
         result = session.submit(answer)
         print(result['question'], '→', result['correct'])
+    print(session, '/ 문제 수:', len(session))  # 테스트 퀴즈 (3/3) / 문제 수: 3
     print('점수:', session.score())             # (2, 3)
     print('오답노트:', session.wrong_words())   # {'cat': '고양이'}
+
+    # 3) 비공개 속성은 밖에서 접근할 수 없다
+    try:
+        print(session.__results)
+    except AttributeError as e:
+        print('비공개 속성 접근 →', type(e).__name__)
