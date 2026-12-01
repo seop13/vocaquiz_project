@@ -125,11 +125,6 @@ class QuizSession:
     # ---------- 읽기 전용 속성 ----------
 
     @property
-    def total(self):
-        """전체 문제 수."""
-        return len(self)
-
-    @property
     def index(self):
         """지금까지 푼 문제 수. (밖에서 바꿀 수 없다)"""
         return self.__index

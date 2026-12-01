@@ -19,7 +19,6 @@ import os
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(BASE_DIR, 'data')
 WORDBOOK_DIR = os.path.join(DATA_DIR, 'wordbooks')    # 단어장 폴더
-OLD_WORDS_PATH = os.path.join(DATA_DIR, 'words.txt')  # 예전 단일 단어장
 WRONG_PATH = os.path.join(DATA_DIR, 'wrong.txt')      # 오답노트
 RECORD_PATH = os.path.join(DATA_DIR, 'records.txt')   # 학습 기록
 
@@ -76,8 +75,6 @@ def prepare_wordbooks():
     """
     os.makedirs(WORDBOOK_DIR, exist_ok=True)
     default_path = category_path(DEFAULT_CATEGORY)
-    if os.path.exists(OLD_WORDS_PATH) and not os.path.exists(default_path):
-        os.replace(OLD_WORDS_PATH, default_path)
     if not list_categories():
         save_words({}, default_path)
 
